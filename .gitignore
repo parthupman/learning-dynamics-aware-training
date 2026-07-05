@@ -1,0 +1,40 @@
+__pycache__/
+*.py[cod]
+*.pyo
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+wandb/
+mlruns/
+data/
+outputs/
+runs/
+results/
+.venv/
+venv/
+env/
+.env
+logs/
+*.log
+events.out.tfevents.*
+*.egg-info/
+build/
+dist/
+.DS_Store
+.idea/
+.vscode/
+.ipynb_checkpoints/
+# Dataset directories created by the script
+archive/
+ham10000_data/
+aptos2019_data/
+octa500_data/
+# Result files
+*_results.json
+*_ALL_results_summary.csv
+# Training curve plots
+*_training_curves.png
+# Kaggle credentials
+kaggle.json

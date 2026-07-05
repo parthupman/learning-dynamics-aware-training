@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite our work."
+title: "LDAT: Learning Dynamics-Aware Training for Long-Tailed Medical Imaging"
+authors:
+  - name: "Anonymous"
+preferred-citation:
+  type: conference-paper
+  title: "Learning Dynamics-Aware Training for Long-Tailed Medical Imaging"
+  authors:
+    - name: "Anonymous"
+  year: 2026
