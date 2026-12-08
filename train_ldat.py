@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-Learning Dynamics-Aware Training for Long-Tailed Medical Imaging (LDAT).
+LDAT: Learning Dynamics-Aware Training.
 
-A closed-loop optimization framework for long-tailed medical image
-classification that regulates per-class loss weights according to observed
-learning dynamics — velocity, acceleration, and relative progress — rather
-than static class frequencies.
+Code for "Learning to Reweight Long-Tailed Medical Images". LDAT adapts the
+cross-entropy loss weights of tail classes during training, using per-class
+validation accuracy: learning velocity (with EMA smoothing), velocity relative
+to the class mean, acceleration, momentum, neutral decay and clipping.
 
 Usage:
-    python train_ldat.py --dataset 9 --experiment 5 --epochs 50
+    python train_ldat.py --dataset 9 --experiment 4 --epochs 50
     python train_ldat.py --dataset 9 --experiment ALL --epochs 50
 
 See README.md for full documentation and reproduction commands.
@@ -19,7 +19,7 @@ import argparse
 def parse_args():
     """Parse command-line arguments for experiment configuration."""
     parser = argparse.ArgumentParser(
-        description="LDAT: Learning Dynamics-Aware Training for Long-Tailed Medical Imaging",
+        description="LDAT: Learning Dynamics-Aware Training (Learning to Reweight Long-Tailed Medical Images)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Dataset index:
@@ -29,19 +29,25 @@ Dataset index:
   13=OrganSMNIST 14=CIFAR-100-LT  15=APTOS2019    16=OCTA-500
 
 Experiment index:
-  1=HAB+Balanced   2=Focal Loss     3=HAB-v5         4=HAB-v11
-  5=HAB-v11 Optimal (paper default)  6=Table 3 Ablation
-  7=Table 2 Ablation  8=cRT  9=Weight Balancing  10=HAB Hybrid
-  11=Focal-SAM  12=ERM (Baseline)  13=LOS  14=FCB
-  15-33=Kaggle ablation runners   ALL=Run all experiments
+  4=LDAT (paper method, default)
+  5=LDAT variant (relative threshold 0.5, no decay; not the paper method)
+  6=Design-choice ablation (paper Table 5)
+  7=Cumulative component ablation (paper Table 3)
+  1=HAB+Balanced   2=Focal Loss   3=HAB-v5   8=cRT   9=Weight Balancing
+  10=HAB Hybrid    11=Focal-SAM   12=ERM     13=LOS  14=FCB
+  15-33=the Table 5 / Table 3 ablations split into smaller runs
+  ALL=run experiments 1-33 in sequence
 """,
     )
     parser.add_argument("--dataset", type=str, default="9",
                         help="Dataset index 1-16 (default: 9 = HAM10000)")
-    parser.add_argument("--experiment", type=str, default="5",
-                        help="Experiment index 1-33 or 'ALL' (default: 5 = HAB-v11 Optimal)")
+    parser.add_argument("--experiment", type=str, default="4",
+                        help="Experiment index 1-33 or 'ALL' (default: 4 = LDAT, paper method)")
     parser.add_argument("--epochs", type=int, default=50,
                         help="Number of training epochs (default: 50)")
+    parser.add_argument("--seed", type=int, default=42,
+                        help="Random seed (default: 42). Sets training randomness and the class-balanced "
+                             "test subsample; the 70/15/15 split itself is fixed (seed 42).")
     parser.add_argument("--fast-boost-rate", type=float, default=2.40,
                         help="HAB fast boost multiplier (default: 2.40)")
     parser.add_argument("--plateau-boost-rate", type=float, default=0.3,
@@ -248,10 +254,10 @@ if EXPERIMENT_CHOICE == 'ALL':
     print("   1. HAB + Balanced Sampling")
     print("   2. Focal Loss")
     print("   3. HAB-v5 (Best Performing)")
-    print("   4. HAB-v11 (All Combined)")
-    print("   5. HAB-v11 OPTIMAL")
-    print("   6. Design-Choice Ablations (Table 3)")
-    print("   7. High-Level Progressive Ablations (Table 2)")
+    print("   4. LDAT (paper method)")
+    print("   5. LDAT variant (relative threshold 0.5, no decay)")
+    print("   6. Design-Choice Ablations (Table 5)")
+    print("   7. Cumulative Component Ablation (Table 3)")
     print("   8. cRT (Two-stage) - FIXED")
     print("   9. Weight Balancing")
     print("   10. HAB Smart Hybrid")
@@ -260,26 +266,27 @@ if EXPERIMENT_CHOICE == 'ALL':
     print("   13. LOS - Label Over-Smooth")
     print("   14. FCB - Forgetting-Based Class Balance")
     print("\n   --- KAGGLE ABLATION RUNNERS ---")
-    print("   15. Table 3: Part 1 (Ablations 1-2)")
-    print("   16. Table 3: Part 2 (Ablations 3-4)")
-    print("   17. Table 3: Part 3 (Ablations 5-6)")
-    print("   18. Table 3: Part 4 (Ablations 7-8)")
-    print("   19. Table 3: Part 5 (Ablations 9-10)")
-    print("   20. Table 3: Part 6 (Ablations 11-12)")
-    print("   21. Table 2: Part 1 (Ablations 1-3)")
-    print("   22. Table 2: Part 2 (Ablations 4-6)")
-    print("   23. Table 2: Part 3 (Ablations 7-9)")
-    print("   24. Table 3: ALL (Ablations 1-12)")
-    print("   25. Table 3: Extra Decay γ = 0.990")
-    print("   26. Table 3: Extra Decay γ = 0.985")
-    print("   27. Table 3: Extra Decay γ = 0.988")
-    print("   28. Table 3: Extra Decay γ = 0.992")
-    print("   29. Table 3: Extra Clamp [1, 9]")
-    print("   30. Table 3: Extra Velocity K = 2")
-    print("   31. Table 3: Extra Velocity K = 7")
-    print("   32. Table 3: Extra Weight Step ηw = 0.2")
-    print("   33. Table 3: Extra Weight Step ηw = 0.4")
+    print("   15. Table 5: Part 1 (Ablations 1-2)")
+    print("   16. Table 5: Part 2 (Ablations 3-4)")
+    print("   17. Table 5: Part 3 (Ablations 5-6)")
+    print("   18. Table 5: Part 4 (Ablations 7-8)")
+    print("   19. Table 5: Part 5 (Ablations 9-10)")
+    print("   20. Table 5: Part 6 (Ablations 11-12)")
+    print("   21. Table 3: Part 1 (Ablations 1-3)")
+    print("   22. Table 3: Part 2 (Ablations 4-6)")
+    print("   23. Table 3: Part 3 (Ablations 7-9)")
+    print("   24. Table 5: ALL (Ablations 1-12)")
+    print("   25. Table 5: Extra Decay γ = 0.990")
+    print("   26. Table 5: Extra Decay γ = 0.985")
+    print("   27. Table 5: Extra Decay γ = 0.988")
+    print("   28. Table 5: Extra Decay γ = 0.992")
+    print("   29. Table 5: Extra Clamp [1, 9]")
+    print("   30. Table 5: Extra Velocity K = 2")
+    print("   31. Table 5: Extra Velocity K = 7")
+    print("   32. Table 5: Extra Weight Step ηw = 0.2")
+    print("   33. Table 5: Extra Weight Step ηw = 0.4")
     print("   ['ALL'] Run all automated experiments")
+else:
     print(f"\n📌 SINGLE EXPERIMENT MODE")
     print(f"   Dataset:    {DATASET_CHOICE} ({DATASET})")
     print(f"   Experiment: {EXPERIMENT_CHOICE}")
@@ -287,10 +294,10 @@ if EXPERIMENT_CHOICE == 'ALL':
         '1': 'HAB + Balanced Sampling',
         '2': 'Focal Loss',
         '3': 'HAB-v5 (Best Performing)',
-        '4': 'HAB-v11 (All Combined)',
-        '5': 'HAB-v11 OPTIMAL',
-        '6': 'Design-Choice Ablations (Table 3)',
-        '7': 'High-Level Progressive Ablations (Table 2)',
+        '4': 'LDAT (paper method)',
+        '5': 'LDAT variant (relative threshold 0.5, no decay)',
+        '6': 'Design-Choice Ablations (Table 5)',
+        '7': 'Cumulative Component Ablation (Table 3)',
         '8': 'cRT (Two-stage) - FIXED',
         '9': 'Weight Balancing',
         '10': 'HAB Smart Hybrid',
@@ -298,25 +305,25 @@ if EXPERIMENT_CHOICE == 'ALL':
         '12': 'ERM (Baseline)',
         '13': 'LOS - Label Over-Smooth',
         '14': 'FCB - Forgetting-Based Class Balance',
-        '15': 'Table 3: Part 1 (Ablations 1-2)',
-        '16': 'Table 3: Part 2 (Ablations 3-4)',
-        '17': 'Table 3: Part 3 (Ablations 5-6)',
-        '18': 'Table 3: Part 4 (Ablations 7-8)',
-        '19': 'Table 3: Part 5 (Ablations 9-10)',
-        '20': 'Table 3: Part 6 (Ablations 11-12)',
-        '21': 'Table 2: Part 1 (Ablations 1-3)',
-        '22': 'Table 2: Part 2 (Ablations 4-6)',
-        '23': 'Table 2: Part 3 (Ablations 7-9)',
-        '24': 'Table 3: ALL (Ablations 1-12)',
-        '25': 'Table 3: Extra Decay γ = 0.990',
-        '26': 'Table 3: Extra Decay γ = 0.985',
-        '27': 'Table 3: Extra Decay γ = 0.988',
-        '28': 'Table 3: Extra Decay γ = 0.992',
-        '29': 'Table 3: Extra Clamp [1, 9]',
-        '30': 'Table 3: Extra Velocity K = 2',
-        '31': 'Table 3: Extra Velocity K = 7',
-        '32': 'Table 3: Extra Weight Step ηw = 0.2',
-        '33': 'Table 3: Extra Weight Step ηw = 0.4',
+        '15': 'Table 5: Part 1 (Ablations 1-2)',
+        '16': 'Table 5: Part 2 (Ablations 3-4)',
+        '17': 'Table 5: Part 3 (Ablations 5-6)',
+        '18': 'Table 5: Part 4 (Ablations 7-8)',
+        '19': 'Table 5: Part 5 (Ablations 9-10)',
+        '20': 'Table 5: Part 6 (Ablations 11-12)',
+        '21': 'Table 3: Part 1 (Ablations 1-3)',
+        '22': 'Table 3: Part 2 (Ablations 4-6)',
+        '23': 'Table 3: Part 3 (Ablations 7-9)',
+        '24': 'Table 5: ALL (Ablations 1-12)',
+        '25': 'Table 5: Extra Decay γ = 0.990',
+        '26': 'Table 5: Extra Decay γ = 0.985',
+        '27': 'Table 5: Extra Decay γ = 0.988',
+        '28': 'Table 5: Extra Decay γ = 0.992',
+        '29': 'Table 5: Extra Clamp [1, 9]',
+        '30': 'Table 5: Extra Velocity K = 2',
+        '31': 'Table 5: Extra Velocity K = 7',
+        '32': 'Table 5: Extra Weight Step ηw = 0.2',
+        '33': 'Table 5: Extra Weight Step ηw = 0.4',
     }
     print(f"   Running: {experiment_names.get(EXPERIMENT_CHOICE, 'UNKNOWN')}")
 
@@ -446,7 +453,7 @@ def conformal_prediction(model, cal_loader, test_loader, device, alpha=0.1):
 # ============================================================================
 # REPRODUCIBILITY - COMPLETE DETERMINISTIC SETUP
 # ============================================================================
-SEED = 42
+SEED = _args.seed
 
 def set_seed(seed=42):
     """Set all random seeds for complete reproducibility"""
@@ -2463,7 +2470,10 @@ def exp3_cb_loss(epochs=None, beta=0.9999):
     return evaluate(model, test_loader, device)
 
 # ============================================================================
-# EXPERIMENT 4: HAB-v11 - ALL COMBINED
+# EXPERIMENT 4: LDAT (paper method; internal name HAB-v11 "All Combined")
+# Hyperparameters as in the paper: K=5, alpha=0.9, tau_dec=-0.1, tau_r=0.3,
+# deltas (1.5, 1.0, -0.5), beta=0.8, eta_w=0.3, gamma=0.995, clip [1, 12],
+# adaptive update interval in [3, 15] epochs, tail-only updates.
 # ============================================================================
 def exp4_hab_v11(epochs=None):
     """HAB-v11: ALL internal improvements combined"""
@@ -2599,7 +2609,9 @@ def exp4_hab_v11(epochs=None):
     return final_metrics
 
 # ============================================================================
-# EXPERIMENT 5: HAB-v11 OPTIMAL (No decay + higher threshold)
+# EXPERIMENT 5: LDAT variant (relative threshold 0.5, no decay).
+# Kept for completeness; this is NOT the configuration reported in the paper.
+# Use experiment 4 for the paper method.
 # ============================================================================
 def exp5_hab_v11_optimal(epochs=None):
     """HAB-v11 OPTIMAL: No decay + higher relative threshold"""
@@ -2738,7 +2750,7 @@ def exp5_hab_v11_optimal(epochs=None):
 # ============================================================================
 def exp6_ablation_clamp_delta(epochs=None, ablation_part=None):
     """
-    Design-choice ablations matching Table 3 of the paper.
+    Design-choice ablations matching Table 5 of the paper.
     Modifies single design choices while keeping other components identical
     to the full HAB-v11 method (default config).
     Runs 12 distinct configurations (or a subset via ablation_part).
@@ -2747,7 +2759,7 @@ def exp6_ablation_clamp_delta(epochs=None, ablation_part=None):
         epochs = get_epochs_for_dataset(DATASET)
     
     # =========================================================================
-    # DEFINE 12 ABLATION CONFIGS TO POPULATE TABLE 3
+    # DEFINE 12 ABLATION CONFIGS TO POPULATE TABLE 5
     # =========================================================================
     ablation_configs_master = [
         {'id': 'default', 'desc': 'Default (Full Method)', 
@@ -2842,12 +2854,12 @@ def exp6_ablation_clamp_delta(epochs=None, ablation_part=None):
         ablation_configs = ablation_configs_master[20:21]
         part_name = "Part 15 (Step ηw = 0.4)"
     else:
-        # Exclude the extra ablations from the 'ALL 12' default run to preserve exact Table 3
+        # Exclude the extra ablations from the 'ALL 12' default run to preserve exact Table 5
         ablation_configs = ablation_configs_master[0:12]
         part_name = "All 12 configs"
 
     print(f"\n{'='*80}")
-    print(f"EXP 6: DESIGN-CHOICE ABLATION STUDY (Table 3) - {part_name}")
+    print(f"EXP 6: DESIGN-CHOICE ABLATION STUDY (Table 5) - {part_name}")
     print(f"{'='*80}")
     
     ablation_results = []
@@ -2999,7 +3011,7 @@ def exp6_ablation_clamp_delta(epochs=None, ablation_part=None):
         gc.collect()
     
     # =========================================================================
-    # FINAL COMPARISON TABLE (Matches Table 3 in the paper EXACTLY)
+    # FINAL COMPARISON TABLE (Matches Table 5 in the paper EXACTLY)
     # =========================================================================
     results_map = {r['id']: r for r in ablation_results}
     
@@ -3010,7 +3022,7 @@ def exp6_ablation_clamp_delta(epochs=None, ablation_part=None):
     d = get_mv('default')
     
     print(f"\n\n{'='*75}")
-    print(f"{'Table 3. Design-choice ablations on ' + DATASET.upper():^75}")
+    print(f"{'Table 5. Design-choice ablations on ' + DATASET.upper():^75}")
     print(f"{'Each row modifies one design choice while keeping others default.':^75}")
     print(f"{'='*75}")
     print(f"{'Factor':<22} {'Setting':<25} {'Accuracy (%)':>12} {'F1-score':>12}")
@@ -3071,12 +3083,12 @@ def exp6_ablation_clamp_delta(epochs=None, ablation_part=None):
     }
 
 # ============================================================================
-# EXPERIMENT 7: HIGH-LEVEL ABLATION (Table 2 - Progressive Additions)
+# EXPERIMENT 7: CUMULATIVE COMPONENT ABLATION (paper Table 3)
 # ============================================================================
 def exp7_high_level_ablation(epochs=None, ablation_part=None):
     """
     Progressively adds components to show the individual contribution of each
-    part of the HAB-v11 unified framework, outputting exactly Table 2.
+    part of the HAB-v11 unified framework, outputting exactly Table 3.
     """
     if epochs is None:
         epochs = get_epochs_for_dataset(DATASET)
@@ -3094,7 +3106,7 @@ def exp7_high_level_ablation(epochs=None, ablation_part=None):
         {'id': 'full',         'name': 'Full Method (Ours)',        'features': ['static', 'velocity', 'ema', 'relative', 'acceleration', 'adaptive', 'momentum', 'decay']}
     ]
     
-    # Table 2 runs from the bottom (Full Method) up to the top (ERM Baseline).
+    # Table 3 runs from the bottom (Full Method) up to the top (ERM Baseline).
     # We must preserve the exact reverse ordering for proper sequence execution.
     eval_order = list(reversed(ablation_stages_master))
     for idx, stage in enumerate(eval_order):
@@ -3115,7 +3127,7 @@ def exp7_high_level_ablation(epochs=None, ablation_part=None):
         part_name = "All 9 stages"
         
     print(f"\n{'='*80}")
-    print(f"EXP 7: HIGH-LEVEL PROGRESSIVE ABLATION (Table 2) - {part_name}")
+    print(f"EXP 7: CUMULATIVE COMPONENT ABLATION (Table 3) - {part_name}")
     print(f"{'='*80}")
     
     ablation_results = []
@@ -3258,10 +3270,10 @@ def exp7_high_level_ablation(epochs=None, ablation_part=None):
         gc.collect()
 
     # =========================================================================
-    # PRINT TABLE 2 EXACTLY
+    # PRINT TABLE 3 (CUMULATIVE ABLATION)
     # =========================================================================
     print(f"\n\n{'='*95}")
-    print(f"{'Table 2. High-level ablation on ' + DATASET.upper():^95}")
+    print(f"{'Table 3. Cumulative ablation on ' + DATASET.upper():^95}")
     print(f"{'✓ indicates inclusion and × indicates removal.':^95}")
     print(f"{'='*95}")
     print(f"{'Variant':<25} {'Static':<8} {'Veloc':<7} {'EMA':<5} {'RelVel':<8} {'Accel':<7} {'Adapt':<7} {'Moment':<8} {'Decay':<7} {'Accuracy (%)':>10}")
@@ -4349,15 +4361,15 @@ def exp33_table3_step04(epochs=None):   return exp6_ablation_clamp_delta(epochs,
 # RUN EXPERIMENTS BASED ON CHOICE
 # ============================================================================
 
-# Define all experiments (HAB-v11 OPTIMAL added at position 5)
+# Define all experiments (4 = LDAT, the paper method)
 experiments = [
     (1, 'HAB + Balanced Sampling', exp1_hab_hybrid_balanced_final),
     (2, 'Focal Loss', exp2_focal_loss),
     (3, 'HAB-v5 (Best Performing)', exp11_hab_v5),
-    (4, 'HAB-v11 (All Combined)', exp4_hab_v11),
-    (5, 'HAB-v11 OPTIMAL', exp5_hab_v11_optimal),
-    (6, 'Design-Choice Ablations (Table 3)', exp6_ablation_clamp_delta),
-    (7, 'High-Level Progressive Ablations (Table 2)', exp7_high_level_ablation),
+    (4, 'LDAT (paper method)', exp4_hab_v11),
+    (5, 'LDAT variant (relative threshold 0.5, no decay)', exp5_hab_v11_optimal),
+    (6, 'Design-Choice Ablations (Table 5)', exp6_ablation_clamp_delta),
+    (7, 'Cumulative Component Ablation (Table 3)', exp7_high_level_ablation),
     (8, 'cRT (Two-stage) - FIXED', exp6_crt_fixed),
     (9, 'Weight Balancing', exp5_weight_balancing),
     (10, 'HAB Smart Hybrid', exp6_hab_smart_hybrid),
@@ -4365,25 +4377,25 @@ experiments = [
     (12, 'ERM (Baseline)', exp8_erm),
     (13, 'LOS - Label Over-Smooth', exp9_los),
     (14, 'FCB - Forgetting-Based Class Balance', exp10_fcb),
-    (15, 'Table 3: Part 1 (Ablations 1, 2)', exp15_table3_part1),
-    (16, 'Table 3: Part 2 (Ablations 3, 4)', exp16_table3_part2),
-    (17, 'Table 3: Part 3 (Ablations 5, 6)', exp17_table3_part3),
-    (18, 'Table 3: Part 4 (Ablations 7, 8)', exp18_table3_part4),
-    (19, 'Table 3: Part 5 (Ablations 9, 10)', exp19_table3_part5),
-    (20, 'Table 3: Part 6 (Ablations 11, 12)', exp20_table3_part6),
-    (21, 'Table 2: Part 1 (Ablations 1-3)', exp21_table2_part1),
-    (22, 'Table 2: Part 2 (Ablations 4-6)', exp22_table2_part2),
-    (23, 'Table 2: Part 3 (Ablations 7-9)', exp23_table2_part3),
-    (24, 'Table 3: ALL (Ablations 1-12)', exp24_table3_all),
-    (25, 'Table 3: Extra Decay γ = 0.990', exp25_table3_decay990),
-    (26, 'Table 3: Extra Decay γ = 0.985', exp26_table3_decay985),
-    (27, 'Table 3: Extra Decay γ = 0.988', exp27_table3_decay988),
-    (28, 'Table 3: Extra Decay γ = 0.992', exp28_table3_decay992),
-    (29, 'Table 3: Extra Clamp [1, 9]',   exp29_table3_clamp9),
-    (30, 'Table 3: Extra Velocity K = 2', exp30_table3_k2),
-    (31, 'Table 3: Extra Velocity K = 7', exp31_table3_k7),
-    (32, 'Table 3: Extra Weight Step ηw = 0.2', exp32_table3_step02),
-    (33, 'Table 3: Extra Weight Step ηw = 0.4', exp33_table3_step04),
+    (15, 'Table 5: Part 1 (Ablations 1, 2)', exp15_table3_part1),
+    (16, 'Table 5: Part 2 (Ablations 3, 4)', exp16_table3_part2),
+    (17, 'Table 5: Part 3 (Ablations 5, 6)', exp17_table3_part3),
+    (18, 'Table 5: Part 4 (Ablations 7, 8)', exp18_table3_part4),
+    (19, 'Table 5: Part 5 (Ablations 9, 10)', exp19_table3_part5),
+    (20, 'Table 5: Part 6 (Ablations 11, 12)', exp20_table3_part6),
+    (21, 'Table 3: Part 1 (Ablations 1-3)', exp21_table2_part1),
+    (22, 'Table 3: Part 2 (Ablations 4-6)', exp22_table2_part2),
+    (23, 'Table 3: Part 3 (Ablations 7-9)', exp23_table2_part3),
+    (24, 'Table 5: ALL (Ablations 1-12)', exp24_table3_all),
+    (25, 'Table 5: Extra Decay γ = 0.990', exp25_table3_decay990),
+    (26, 'Table 5: Extra Decay γ = 0.985', exp26_table3_decay985),
+    (27, 'Table 5: Extra Decay γ = 0.988', exp27_table3_decay988),
+    (28, 'Table 5: Extra Decay γ = 0.992', exp28_table3_decay992),
+    (29, 'Table 5: Extra Clamp [1, 9]',   exp29_table3_clamp9),
+    (30, 'Table 5: Extra Velocity K = 2', exp30_table3_k2),
+    (31, 'Table 5: Extra Velocity K = 7', exp31_table3_k7),
+    (32, 'Table 5: Extra Weight Step ηw = 0.2', exp32_table3_step02),
+    (33, 'Table 5: Extra Weight Step ηw = 0.4', exp33_table3_step04),
 ]
 
 all_results = []
@@ -4501,7 +4513,7 @@ if EXPERIMENT_CHOICE == 'ALL':
                 'conformal_singleton_acc': conformal_metrics['singleton_accuracy'],
                 'conformal_avg_set_size': conformal_metrics['avg_set_size'],
                 'conformal_per_class_coverage': conformal_metrics.get('per_class_coverage', [0.0] * num_classes),
-                'confusion_matrix': test_metrics['confusion_matrix'].tolist(),
+                'confusion_matrix': (test_metrics['confusion_matrix'].tolist() if test_metrics.get('confusion_matrix') is not None else None),
                 'class_names': class_names,
                 'imbalance_ratio': f"{max_count/min_count:.1f}:1",
                 'checkpoint_loaded': checkpoint_loaded
@@ -4645,7 +4657,7 @@ else:
                 'conformal_coverage': conformal_metrics['coverage'],
                 'conformal_singleton_acc': conformal_metrics['singleton_accuracy'],
                 'conformal_avg_set_size': conformal_metrics['avg_set_size'],
-                'confusion_matrix': test_metrics['confusion_matrix'].tolist(),
+                'confusion_matrix': (test_metrics['confusion_matrix'].tolist() if test_metrics.get('confusion_matrix') is not None else None),
                 'class_names': class_names,
                 'execution_time_minutes': execution_time / 60
             }
