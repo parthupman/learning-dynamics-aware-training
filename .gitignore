@@ -38,3 +38,6 @@ octa500_data/
 *_training_curves.png
 # Kaggle credentials
 kaggle.json
+
+# Image folders written by the script (e.g. ham10000_images/)
+*_images/

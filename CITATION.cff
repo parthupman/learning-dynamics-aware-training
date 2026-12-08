@@ -1,11 +1,14 @@
 cff-version: 1.2.0
-message: "If you use this code, please cite our work."
-title: "LDAT: Learning Dynamics-Aware Training for Long-Tailed Medical Imaging"
+message: "If you use this code, please cite the paper."
+title: "LDAT: Learning Dynamics-Aware Training"
 authors:
   - name: "Anonymous"
+license: Apache-2.0
+repository-code: "https://github.com/parthupman/learning-dynamics-aware-training"
 preferred-citation:
-  type: conference-paper
-  title: "Learning Dynamics-Aware Training for Long-Tailed Medical Imaging"
+  type: generic
+  title: "Learning to Reweight Long-Tailed Medical Images"
   authors:
     - name: "Anonymous"
-  year: 2026
+  year: 2027
+  notes: "Under review"
